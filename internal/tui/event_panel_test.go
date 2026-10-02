@@ -283,6 +283,32 @@ func TestEventInspectionHintsAndSelectedTimingResource(t *testing.T) {
 	}
 }
 
+func TestTimedCaptureKeepsCoreEventHintsWhenAllFiveDoNotFit(t *testing.T) {
+	m := New(eventCapture(t, "aws_instance.a: Creating...\naws_instance.a: Creation complete after 1s\naws_instance.ab: Creating...\naws_instance.ab: Creation complete after 2s\n"), "events.log")
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	if len(m.log.UISpans) == 0 {
+		t.Fatal("capture has no timings")
+	}
+	coreOnly := 0
+	for width := 40; width <= 200; width++ {
+		actions := m.actionKeys(width)
+		all := strings.Contains(actions, "d diagnostics") && strings.Contains(actions, "M milestones")
+		core := strings.Contains(actions, "v events") && strings.Contains(actions, "p outcomes") && strings.Contains(actions, "u incomplete")
+		if all && !core {
+			t.Errorf("width %d advertises secondary panels without the core ones: %s", width, actions)
+		}
+		if core && !all {
+			coreOnly++
+		}
+		if core && ansi.StringWidth(actions) > width {
+			t.Errorf("width %d: event hints overflow at %d columns: %s", width, ansi.StringWidth(actions), actions)
+		}
+	}
+	if coreOnly == 0 {
+		t.Error("no width falls back to the three core event hints")
+	}
+}
+
 func TestRawLogEventHintsPreserveNavigationWithinWidth(t *testing.T) {
 	for _, input := range []string{
 		"aws_instance.a: Creating...\n",

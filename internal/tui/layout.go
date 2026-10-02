@@ -652,9 +652,12 @@ func (m *Model) actionKeys(w int) string {
 			}
 			return strings.Join(append(eventHints, esc, quitHint), hintSep)
 		}
-		candidate := append(append([]string(nil), keys...), allEventHints...)
-		if lipgloss.Width(strings.Join(candidate, hintSep)) <= w {
-			keys = candidate
+		for _, hints := range [][]string{allEventHints, eventHints} {
+			candidate := append(append([]string(nil), keys...), hints...)
+			if lipgloss.Width(strings.Join(candidate, hintSep)) <= w {
+				keys = candidate
+				break
+			}
 		}
 	}
 	return strings.Join(keys, hintSep)
