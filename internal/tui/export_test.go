@@ -125,6 +125,26 @@ func TestEventPanelExportCancelsAndRefusesExistingDestination(t *testing.T) {
 	}
 }
 
+func TestExportNoticeClearsOnNextPanelKey(t *testing.T) {
+	m := New(eventCapture(t, "aws_instance.a: Creating...\naws_instance.b: Creating...\n"), "events.log")
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m.openEventPanel("v")
+	m.Update(testKey("x"))
+	m.Update(testKey("m"))
+	m.Update(testKey(filepath.Join(t.TempDir(), "report.md")))
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if frame := unstyled(m.View()); !strings.Contains(frame, "Exported report.md") {
+		t.Fatalf("success feedback not visible:\n%s", frame)
+	}
+	if frame := unstyled(m.View()); !strings.Contains(frame, "Exported report.md") {
+		t.Fatalf("success feedback did not survive a redraw:\n%s", frame)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if frame := unstyled(m.View()); strings.Contains(frame, "Exported report.md") || m.events.selected != 1 {
+		t.Fatalf("export feedback outlived the next key (selected %d):\n%s", m.events.selected, frame)
+	}
+}
+
 func TestExportUsesReportFileModeAndLeavesNothingAfterFailure(t *testing.T) {
 	dir := t.TempDir()
 	reference := filepath.Join(dir, "reference")

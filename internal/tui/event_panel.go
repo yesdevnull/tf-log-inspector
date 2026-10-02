@@ -171,6 +171,9 @@ func (m *Model) handleEventPanelKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.handleEventExportKey(msg)
 		return m, nil
 	}
+	// An export notice describes the frame it was drawn on; any later key
+	// changes what the panel shows, so the notice would describe stale state.
+	m.events.export.notice = ""
 	if m.events.editing {
 		m.handleEventSearchKey(msg)
 		if m.quitting {
