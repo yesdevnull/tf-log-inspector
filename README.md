@@ -129,6 +129,9 @@ right, and the raw log with `/` search. `q` quits. Read
 [What each mode discloses](#what-each-mode-discloses) before you share a
 session — the interface shows more of your log than either report does.
 
+A report file created by `-o` has mode `0600`. Writing over an existing file
+keeps that file's mode.
+
 Captures with only resource timings open on Resources. RPC durations
 without observations display as `n/a` in the resource-type tables; measured
 zero durations remain zero. Timeline activity and gaps describe the selected

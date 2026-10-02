@@ -700,6 +700,31 @@ func TestRunWritesToOutputFile(t *testing.T) {
 	}
 }
 
+func TestNewReportFilesAreOwnerOnly(t *testing.T) {
+	capture := filepath.Join("..", "..", "testdata", "provider-rpc.log")
+	for _, args := range [][]string{
+		{"--diagnose", capture},
+		{"--profile", capture},
+		{"--investigate", capture},
+		{"--compare", capture, filepath.Join("..", "..", "testdata", "mixed-hcp.log")},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "report")
+			if err := run(append([]string{"-o", out}, args...), io.Discard, io.Discard); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			info, err := os.Stat(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Reports can carry resource addresses and raw log content.
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Errorf("report mode = %04o, want 0600", got)
+			}
+		})
+	}
+}
+
 func TestReportsPreserveTheirInputFileIncludingJSON(t *testing.T) {
 	for _, mode := range []struct {
 		name string

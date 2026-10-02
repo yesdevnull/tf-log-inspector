@@ -230,7 +230,9 @@ func writeReport(stdout io.Writer, inputs []*os.File, outPath string, render fun
 		}
 		// Open without truncation so the identity check applies to the
 		// descriptor we actually write, including symbolic and hard links.
-		out, err = os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE, 0o666)
+		// Reports can carry resource addresses and raw log content, so a new
+		// file is owner-only; an existing destination keeps its mode.
+		out, err = os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE, 0o600)
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", outPath, err)
 		}
