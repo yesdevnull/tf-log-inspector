@@ -117,6 +117,27 @@ func TestMarkdownRetainsEvidenceIdentityProvenanceAndPreciseClocks(t *testing.T)
 	}
 }
 
+func TestMarkdownNamesMissingTimingIdentityAndVersionAsUnavailable(t *testing.T) {
+	log := &model.Log{RPCSpans: []span.Span{{RPC: "ReadResource", DurationMs: 7}}, UISpans: []span.Span{{Address: "aws_instance.example", DurationMs: 9}}}
+	report := Build(log, Metadata{InputBasename: "capture.log"}, Selection{RPCIndices: []int{0}, UIIndices: []int{0}})
+
+	var rendered bytes.Buffer
+	if err := RenderMarkdown(&rendered, report); err != nil {
+		t.Fatal(err)
+	}
+	text := rendered.String()
+	for _, want := range []string{
+		"- tool version: unavailable\n",
+		"- rpc unavailable ReadResource: 7 ms",
+		"- resource aws\\_instance.example unavailable: 9 ms",
+		"- panel: whole capture\n- timing scope: whole capture\n- event scope: whole capture\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Markdown missing %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestRealSanitisedLogRetainsTimingOutcomeAndIncompleteEvidence(t *testing.T) {
 	path := filepath.Join("testdata", "investigation.log")
 	file, err := os.Open(path)

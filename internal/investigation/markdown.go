@@ -14,7 +14,7 @@ import (
 func RenderMarkdown(w io.Writer, report Report) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Terraform investigation: %s\n\n", markdown(report.Metadata.InputBasename))
-	fmt.Fprintf(&b, "- tool version: %s\n", markdown(value(report.Metadata.ToolVersion)))
+	fmt.Fprintf(&b, "- tool version: %s\n", markdown(evidenceValue(report.Metadata.ToolVersion)))
 	fmt.Fprintf(&b, "- panel: %s\n- timing scope: %s\n- event scope: %s\n", markdown(value(report.Scope.Panel)), markdown(value(report.TimingScope)), markdown(value(report.EventScope)))
 	if report.Scope.Query != "" {
 		fmt.Fprintf(&b, "- query: %s\n", markdown(report.Scope.Query))
@@ -44,7 +44,7 @@ func RenderMarkdown(w io.Writer, report Report) error {
 		if row.Location != nil {
 			location = source(*row.Location)
 		}
-		fmt.Fprintf(&b, "- %s %s %s: %d ms; %s; duration source: %s; %s; clock origin: %s\n", markdown(row.Tier), markdown(value(row.Address)), markdown(value(row.Action)), row.DurationMs, markdown(row.Qualification), markdown(evidenceValue(row.Source)), location, clock)
+		fmt.Fprintf(&b, "- %s %s %s: %d ms; %s; duration source: %s; %s; clock origin: %s\n", markdown(row.Tier), markdown(evidenceValue(row.Address)), markdown(evidenceValue(row.Action)), row.DurationMs, markdown(row.Qualification), markdown(evidenceValue(row.Source)), location, clock)
 	}
 	b.WriteString("\n## Events and outcomes\n\n")
 	if len(report.Events) == 0 {
