@@ -2,7 +2,6 @@ package model
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -65,7 +64,13 @@ func (l *Log) indexEvents() {
 	structuredLifecycle := false
 	var candidates []ResourceEvent
 	starts := l.indexSourceLines()
-	for i, start := range starts {
+	for i := 0; i < len(starts); i++ {
+		start := starts[i]
+		if diagnostic, next, ok := l.cliDiagnosticAt(starts, i); ok {
+			candidates = append(candidates, diagnostic)
+			i = next - 1
+			continue
+		}
 		end := uint64(len(l.Data))
 		if i+1 < len(starts) {
 			end = starts[i+1]
@@ -118,6 +123,133 @@ func (l *Log) indexEvents() {
 		}
 	}
 	l.Incomplete = incompleteOperations(l.Events)
+}
+
+func (l *Log) cliDiagnosticAt(starts []uint64, index int) (ResourceEvent, int, bool) {
+	line := l.cleanSourceLine(starts, index)
+	start := index
+	boxed := cliDiagnosticOpeningRule(line)
+	// Almost no line opens a diagnostic, so rule that out on the text before
+	// paying for the line's source position.
+	if !boxed && !strings.HasPrefix(line, "Warning: ") && !strings.HasPrefix(line, "Error: ") {
+		return ResourceEvent{}, index, false
+	}
+	startPosition, ok := l.SourcePosition(uint64(start + 1))
+	if !ok || l.providerOwnsCLI(startPosition.Entry) {
+		return ResourceEvent{}, index, false
+	}
+	if boxed {
+		if index+1 >= len(starts) {
+			return ResourceEvent{}, index, false
+		}
+		index++
+		if !l.cliDiagnosticOwnsLine(startPosition.Entry, uint64(index+1)) {
+			return ResourceEvent{}, start, false
+		}
+		line = strings.TrimPrefix(l.cleanSourceLine(starts, index), "│ ")
+	}
+	severity := ""
+	switch {
+	case strings.HasPrefix(line, "Warning: "):
+		severity = "warning"
+	case strings.HasPrefix(line, "Error: "):
+		severity = "error"
+	default:
+		return ResourceEvent{}, index, false
+	}
+	end := index + 1
+	for end < len(starts) {
+		if !l.cliDiagnosticOwnsLine(startPosition.Entry, uint64(end+1)) {
+			break
+		}
+		clean := l.cleanSourceLine(starts, end)
+		if boxed {
+			if clean == "╵" {
+				end++
+				break
+			}
+			if independentCLIEvent(clean) {
+				break
+			}
+			end++
+			continue
+		}
+		if independentCLIEvent(clean) {
+			break
+		}
+		end++
+	}
+	address := ""
+	var messageLines []string
+	for i := index; i < end; i++ {
+		clean := l.cleanSourceLine(starts, i)
+		plain := strings.TrimSpace(strings.TrimPrefix(clean, "│"))
+		if strings.HasPrefix(plain, "with ") && strings.HasSuffix(plain, ",") {
+			candidate := strings.TrimSuffix(strings.TrimPrefix(plain, "with "), ",")
+			if _, valid := resourceaddr.Parse(candidate); valid {
+				address = candidate
+			}
+		}
+		if plain != "" && plain != "╷" && plain != "╵" {
+			messageLines = append(messageLines, plain)
+		}
+	}
+	endByte := uint64(len(l.Data))
+	if end < len(starts) {
+		endByte = starts[end]
+	}
+	return ResourceEvent{
+		Kind: EventDiagnostic, Address: address, Severity: severity, Source: "cli",
+		Message:  strings.Join(messageLines, "\n"),
+		Location: SourceLocation{Entry: startPosition.Entry, StartByte: starts[start], EndByte: endByte, StartLine: uint64(start + 1), EndLine: uint64(end)},
+	}, end, true
+}
+
+func (l *Log) cliDiagnosticOwnsLine(startEntry uint32, line uint64) bool {
+	position, ok := l.SourcePosition(line)
+	if !ok {
+		return false
+	}
+	if position.Entry == startEntry {
+		return true
+	}
+	owner := l.Entries[position.Entry]
+	return !owner.Timestamped || owner.Level == logfmt.LevelUnknown
+}
+
+func independentCLIEvent(line string) bool {
+	if cliDiagnosticOpeningRule(line) || strings.HasPrefix(line, "Warning: ") || strings.HasPrefix(line, "Error: ") {
+		return true
+	}
+	if strings.HasPrefix(line, "{") {
+		var envelope struct {
+			Level string `json:"@level"`
+		}
+		if json.Unmarshal([]byte(line), &envelope) == nil && envelope.Level != "" {
+			return true
+		}
+	}
+	_, ok := cliEvent(line)
+	return ok
+}
+
+func cliDiagnosticOpeningRule(line string) bool {
+	return line == "╷" || strings.HasSuffix(line, ": ╷")
+}
+
+func (l *Log) cleanSourceLine(starts []uint64, index int) string {
+	end := uint64(len(l.Data))
+	if index+1 < len(starts) {
+		end = starts[index+1]
+	}
+	line := strings.TrimRight(string(l.Data[starts[index]:end]), "\r\n")
+	line, _ = logfmt.StripANSI(line, nil)
+	return line
+}
+
+func (l *Log) providerOwnsCLI(entry uint32) bool {
+	owner := l.Entries[entry]
+	return owner.Timestamped && owner.Level != logfmt.LevelUnknown && strings.HasPrefix(l.Comps.Lookup(owner.Comp), "provider.")
 }
 
 func lifecycleEvent(kind EventKind) bool {
@@ -274,57 +406,87 @@ func cliEvent(line string) (ResourceEvent, bool) {
 	return e, valid
 }
 
-func incompleteOperations(events []ResourceEvent) []IncompleteOperation {
-	var operations []IncompleteOperation
+// lifecycleOperation is one observed start with the progress it can own
+// without guessing. Progress holds indices into the tracked events.
+type lifecycleOperation struct {
+	Start             ResourceEvent
+	Progress          []int
+	Ambiguous, Closed bool
+}
+
+// trackLifecycleOperations pairs lifecycle events with the single open
+// operation sharing their source, address, action and deposed object. A
+// repeated start makes every open operation for that identity ambiguous, so
+// later progress and endings stay unowned. owners maps the index of each owned
+// progress event to its operation.
+func trackLifecycleOperations(events []ResourceEvent) (operations []lifecycleOperation, owners map[int]int) {
+	owners = make(map[int]int)
 	open := make(map[string][]int)
-	closed := make(map[int]bool)
-	for _, e := range events {
-		if !lifecycleEvent(e.Kind) || (e.Source == "cli" && e.Action == "refresh") {
+	for index, e := range events {
+		if !lifecycleEvent(e.Kind) {
 			continue
 		}
-		key := fmt.Sprintf("%s\x00%s\x00%s\x00%s", e.Source, e.Address, e.Action, e.DeposedKey)
+		key := operationKey(e.Source, e.Address, e.Action, e.DeposedKey)
 		pending := open[key]
 		switch e.Kind {
 		case EventStart:
-			operations = append(operations, IncompleteOperation{Start: e})
+			operations = append(operations, lifecycleOperation{Start: e})
 			pending = append(pending, len(operations)-1)
 			if len(pending) > 1 {
 				for _, i := range pending {
 					operations[i].Ambiguous = true
-					operations[i].LastProgress = nil
 				}
 			}
 			open[key] = pending
 		case EventProgress:
 			// CLI progress omits deposed identity, so it cannot name an
 			// owner while any deposed object for this operation is open.
-			deposedOpen := false
-			if e.Source == "cli" && e.DeposedKey == "" {
-				for _, indices := range open {
-					for _, i := range indices {
-						start := operations[i].Start
-						if start.Source == e.Source && start.Address == e.Address && start.Action == e.Action && start.DeposedKey != "" {
-							deposedOpen = true
-						}
-					}
-				}
+			if e.Source == "cli" && e.DeposedKey == "" && hasOpenDeposedOperation(open, e) {
+				continue
 			}
-			if len(pending) == 1 && !operations[pending[0]].Ambiguous && !deposedOpen {
-				progress := e
-				operations[pending[0]].LastProgress = &progress
+			if len(pending) == 1 && !operations[pending[0]].Ambiguous {
+				operations[pending[0]].Progress = append(operations[pending[0]].Progress, index)
+				owners[index] = pending[0]
 			}
 		case EventComplete, EventError:
 			if len(pending) == 1 && !operations[pending[0]].Ambiguous {
-				closed[pending[0]] = true
+				operations[pending[0]].Closed = true
 				delete(open, key)
 			}
 		}
 	}
-	var result []IncompleteOperation
-	for i, op := range operations {
-		if !closed[i] {
-			result = append(result, op)
+	return operations, owners
+}
+
+func operationKey(source, address, action, deposedKey string) string {
+	return source + "\x00" + address + "\x00" + action + "\x00" + deposedKey
+}
+
+func hasOpenDeposedOperation(open map[string][]int, event ResourceEvent) bool {
+	prefix := operationKey(event.Source, event.Address, event.Action, "")
+	for key, pending := range open {
+		if key != prefix && strings.HasPrefix(key, prefix) && len(pending) != 0 {
+			return true
 		}
+	}
+	return false
+}
+
+func incompleteOperations(events []ResourceEvent) []IncompleteOperation {
+	operations, _ := trackLifecycleOperations(events)
+	var result []IncompleteOperation
+	for _, operation := range operations {
+		// CLI refresh starts are not reported as incomplete operations.
+		if operation.Closed || (operation.Start.Source == "cli" && operation.Start.Action == "refresh") {
+			continue
+		}
+		incomplete := IncompleteOperation{Start: operation.Start, Ambiguous: operation.Ambiguous}
+		// Progress seen before a repeated start can no longer be assigned safely.
+		if !operation.Ambiguous && len(operation.Progress) != 0 {
+			progress := events[operation.Progress[len(operation.Progress)-1]]
+			incomplete.LastProgress = &progress
+		}
+		result = append(result, incomplete)
 	}
 	return result
 }
