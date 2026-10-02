@@ -180,7 +180,8 @@ summaries retain operation context. `?` opens
 the full key guide and `Esc` returns to the panel. Press `x`,
 then `m` for Markdown or `j` for JSON, enter a destination and press `Enter` to
 export that exact investigation. `Esc` cancels without writing. TUI exports
-refuse existing destinations, including the input file and its aliases. The
+refuse existing destinations, including the input file and its aliases, and
+are created with mode `0600`. The
 report records the panel, query, event facets, selected source reference, and
 the separate timing selection.
 

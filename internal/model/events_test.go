@@ -200,6 +200,24 @@ func TestResourceEventsDoNotGuessRepeatedStarts(t *testing.T) {
 	}
 }
 
+func TestRepeatedStartWithdrawsEarlierProgressFromIncompleteOperation(t *testing.T) {
+	l := loadResponseLog(t, "aws_instance.a: Creating...\naws_instance.a: Still creating... [10s elapsed]\naws_instance.a: Creating...\naws_instance.a: Still creating... [20s elapsed]\n")
+	if len(l.Incomplete) != 2 {
+		t.Fatalf("incomplete=%+v", l.Incomplete)
+	}
+	for _, op := range l.Incomplete {
+		if !op.Ambiguous || op.LastProgress != nil {
+			t.Fatalf("progress kept for an ambiguous start: %+v", op)
+		}
+	}
+	// The progress line was assigned before the ambiguity arose, so its group
+	// stays; the later line has no single owner and stands alone.
+	groups := GroupProgress(l.Events)
+	if len(groups) != 2 || groups[0].First.Location.StartLine != 2 || groups[1].First.Location.StartLine != 4 {
+		t.Fatalf("progress groups = %+v", groups)
+	}
+}
+
 func TestStructuredResourceOutcomesAndExactActionPairing(t *testing.T) {
 	input := `{"@level":"info","type":"apply_start","hook":{"resource":{"addr":"aws_instance.a"},"action":"create"}}
 {"@level":"info","type":"apply_complete","hook":{"resource":{"addr":"aws_instance.a"},"action":"delete","elapsed_seconds":0}}
