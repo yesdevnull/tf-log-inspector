@@ -2,7 +2,6 @@ package model
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -407,57 +406,87 @@ func cliEvent(line string) (ResourceEvent, bool) {
 	return e, valid
 }
 
-func incompleteOperations(events []ResourceEvent) []IncompleteOperation {
-	var operations []IncompleteOperation
+// lifecycleOperation is one observed start with the progress it can own
+// without guessing. Progress holds indices into the tracked events.
+type lifecycleOperation struct {
+	Start             ResourceEvent
+	Progress          []int
+	Ambiguous, Closed bool
+}
+
+// trackLifecycleOperations pairs lifecycle events with the single open
+// operation sharing their source, address, action and deposed object. A
+// repeated start makes every open operation for that identity ambiguous, so
+// later progress and endings stay unowned. owners maps the index of each owned
+// progress event to its operation.
+func trackLifecycleOperations(events []ResourceEvent) (operations []lifecycleOperation, owners map[int]int) {
+	owners = make(map[int]int)
 	open := make(map[string][]int)
-	closed := make(map[int]bool)
-	for _, e := range events {
-		if !lifecycleEvent(e.Kind) || (e.Source == "cli" && e.Action == "refresh") {
+	for index, e := range events {
+		if !lifecycleEvent(e.Kind) {
 			continue
 		}
-		key := fmt.Sprintf("%s\x00%s\x00%s\x00%s", e.Source, e.Address, e.Action, e.DeposedKey)
+		key := operationKey(e.Source, e.Address, e.Action, e.DeposedKey)
 		pending := open[key]
 		switch e.Kind {
 		case EventStart:
-			operations = append(operations, IncompleteOperation{Start: e})
+			operations = append(operations, lifecycleOperation{Start: e})
 			pending = append(pending, len(operations)-1)
 			if len(pending) > 1 {
 				for _, i := range pending {
 					operations[i].Ambiguous = true
-					operations[i].LastProgress = nil
 				}
 			}
 			open[key] = pending
 		case EventProgress:
 			// CLI progress omits deposed identity, so it cannot name an
 			// owner while any deposed object for this operation is open.
-			deposedOpen := false
-			if e.Source == "cli" && e.DeposedKey == "" {
-				for _, indices := range open {
-					for _, i := range indices {
-						start := operations[i].Start
-						if start.Source == e.Source && start.Address == e.Address && start.Action == e.Action && start.DeposedKey != "" {
-							deposedOpen = true
-						}
-					}
-				}
+			if e.Source == "cli" && e.DeposedKey == "" && hasOpenDeposedOperation(open, e) {
+				continue
 			}
-			if len(pending) == 1 && !operations[pending[0]].Ambiguous && !deposedOpen {
-				progress := e
-				operations[pending[0]].LastProgress = &progress
+			if len(pending) == 1 && !operations[pending[0]].Ambiguous {
+				operations[pending[0]].Progress = append(operations[pending[0]].Progress, index)
+				owners[index] = pending[0]
 			}
 		case EventComplete, EventError:
 			if len(pending) == 1 && !operations[pending[0]].Ambiguous {
-				closed[pending[0]] = true
+				operations[pending[0]].Closed = true
 				delete(open, key)
 			}
 		}
 	}
-	var result []IncompleteOperation
-	for i, op := range operations {
-		if !closed[i] {
-			result = append(result, op)
+	return operations, owners
+}
+
+func operationKey(source, address, action, deposedKey string) string {
+	return source + "\x00" + address + "\x00" + action + "\x00" + deposedKey
+}
+
+func hasOpenDeposedOperation(open map[string][]int, event ResourceEvent) bool {
+	prefix := operationKey(event.Source, event.Address, event.Action, "")
+	for key, pending := range open {
+		if key != prefix && strings.HasPrefix(key, prefix) && len(pending) != 0 {
+			return true
 		}
+	}
+	return false
+}
+
+func incompleteOperations(events []ResourceEvent) []IncompleteOperation {
+	operations, _ := trackLifecycleOperations(events)
+	var result []IncompleteOperation
+	for _, operation := range operations {
+		// CLI refresh starts are not reported as incomplete operations.
+		if operation.Closed || (operation.Start.Source == "cli" && operation.Start.Action == "refresh") {
+			continue
+		}
+		incomplete := IncompleteOperation{Start: operation.Start, Ambiguous: operation.Ambiguous}
+		// Progress seen before a repeated start can no longer be assigned safely.
+		if !operation.Ambiguous && len(operation.Progress) != 0 {
+			progress := events[operation.Progress[len(operation.Progress)-1]]
+			incomplete.LastProgress = &progress
+		}
+		result = append(result, incomplete)
 	}
 	return result
 }

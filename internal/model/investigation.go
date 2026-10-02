@@ -67,72 +67,34 @@ func eventMatches(event ResourceEvent, filter EventFilter) bool {
 	return false
 }
 
-type progressOperation struct {
-	group     int
-	ambiguous bool
-}
-
-// GroupProgress groups only progress that has one unambiguous open operation.
+// GroupProgress groups only progress that has one unambiguous open operation;
+// progress no operation can own forms a group of its own.
 func GroupProgress(events []ResourceEvent) []ProgressGroup {
+	_, owners := trackLifecycleOperations(events)
 	var groups []ProgressGroup
-	open := make(map[string][]*progressOperation)
+	groupOf := make(map[int]int)
 	for index, event := range events {
-		if !lifecycleEvent(event.Kind) {
+		if event.Kind != EventProgress {
 			continue
 		}
-		key := operationKey(event.Source, event.Address, event.Action, event.DeposedKey)
-		switch event.Kind {
-		case EventStart:
-			operation := &progressOperation{group: -1}
-			open[key] = append(open[key], operation)
-			if len(open[key]) > 1 {
-				for _, pending := range open[key] {
-					pending.ambiguous = true
-				}
+		operation, owned := owners[index]
+		groupIndex, grouped := groupOf[operation]
+		if !owned || !grouped {
+			groups = append(groups, newProgressGroup(event, index))
+			if owned {
+				groupOf[operation] = len(groups) - 1
 			}
-		case EventProgress:
-			pending := open[key]
-			if event.DeposedKey == "" && hasOpenDeposedOperation(open, event) {
-				pending = nil
-			}
-			if len(pending) != 1 || pending[0].ambiguous {
-				groups = append(groups, newProgressGroup(event, index))
-				continue
-			}
-			operation := pending[0]
-			if operation.group < 0 {
-				groups = append(groups, newProgressGroup(event, index))
-				operation.group = len(groups) - 1
-			} else {
-				group := &groups[operation.group]
-				group.Members = append(group.Members, event)
-				group.Indices = append(group.Indices, index)
-				group.Last = event
-				if elapsed := reportedElapsed(event.Message); elapsed != "" {
-					group.LastElapsed = elapsed
-				}
-			}
-		case EventComplete, EventError:
-			if len(open[key]) == 1 && !open[key][0].ambiguous {
-				delete(open, key)
-			}
+			continue
+		}
+		group := &groups[groupIndex]
+		group.Members = append(group.Members, event)
+		group.Indices = append(group.Indices, index)
+		group.Last = event
+		if elapsed := reportedElapsed(event.Message); elapsed != "" {
+			group.LastElapsed = elapsed
 		}
 	}
 	return groups
-}
-
-func operationKey(source, address, action, deposedKey string) string {
-	return source + "\x00" + address + "\x00" + action + "\x00" + deposedKey
-}
-
-func hasOpenDeposedOperation(open map[string][]*progressOperation, event ResourceEvent) bool {
-	prefix := operationKey(event.Source, event.Address, event.Action, "")
-	for key, pending := range open {
-		if key != prefix && strings.HasPrefix(key, prefix) && len(pending) != 0 {
-			return true
-		}
-	}
-	return false
 }
 
 var elapsedPattern = regexp.MustCompile(`\[([^]]+ elapsed)\]`)
