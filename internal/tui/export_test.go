@@ -145,22 +145,8 @@ func TestExportNoticeClearsOnNextPanelKey(t *testing.T) {
 	}
 }
 
-func TestExportUsesReportFileModeAndLeavesNothingAfterFailure(t *testing.T) {
+func TestExportIsOwnerOnlyAndLeavesNothingAfterFailure(t *testing.T) {
 	dir := t.TempDir()
-	reference := filepath.Join(dir, "reference")
-	// The CLI's -o path creates reports with this mode; the process umask
-	// applies to both files alike.
-	file, err := os.OpenFile(reference, os.O_WRONLY|os.O_CREATE, 0o666)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	want, err := os.Stat(reference)
-	if err != nil {
-		t.Fatal(err)
-	}
 	destination := filepath.Join(dir, "report.md")
 	if err := writeNewExport(destination, func(w io.Writer) error {
 		_, err := io.WriteString(w, "report")
@@ -172,8 +158,9 @@ func TestExportUsesReportFileModeAndLeavesNothingAfterFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Mode() != want.Mode() {
-		t.Errorf("export mode = %v, want the CLI report mode %v", got.Mode(), want.Mode())
+	// Exports carry raw log content and resource addresses.
+	if got.Mode().Perm() != 0o600 {
+		t.Errorf("export mode = %v, want owner-only access", got.Mode())
 	}
 	if data, err := os.ReadFile(destination); err != nil || string(data) != "report" {
 		t.Errorf("export content = %q, %v", data, err)
@@ -195,7 +182,7 @@ func TestExportUsesReportFileModeAndLeavesNothingAfterFailure(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	if strings.Join(names, ",") != "reference,report.md" {
+	if strings.Join(names, ",") != "report.md" {
 		t.Errorf("failed export left files behind: %v", names)
 	}
 }

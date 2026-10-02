@@ -141,44 +141,13 @@ func eventPanelName(mode string) string {
 }
 
 func (m *Model) selectedEventIndices(filter model.EventFilter) []int {
-	population := make(map[model.SourceLocation]bool)
-	add := func(event model.ResourceEvent) {
-		if len(model.FilterEvents([]model.ResourceEvent{event}, filter)) != 0 {
-			population[event.Location] = true
-		}
-	}
-	switch m.events.mode {
-	case "p":
-		for _, event := range m.log.Events {
-			if event.Kind == model.EventPlannedChange || event.Kind == model.EventDrift || event.Kind == model.EventDiagnostic || event.Kind == model.EventChangeSummary {
-				add(event)
-			}
-		}
-	case "u":
-		for _, operation := range m.log.Incomplete {
-			add(operation.Start)
-			if operation.LastProgress != nil {
-				add(*operation.LastProgress)
-			}
-		}
-	case "d":
-		for _, event := range m.log.Events {
-			if event.Kind == model.EventDiagnostic {
-				add(event)
-			}
-		}
-	case "M":
-		for _, milestone := range model.InvestigationMilestones(m.log.Events) {
-			add(milestone.Event)
-		}
-	default:
-		for _, event := range m.log.Events {
-			add(event)
-		}
+	selected := make(map[model.SourceLocation]bool)
+	for _, event := range model.FilterEvents(eventPanelPopulation(m.log, m.events.mode), filter) {
+		selected[event.Location] = true
 	}
 	var indices []int
 	for index, event := range m.log.Events {
-		if population[event.Location] {
+		if selected[event.Location] {
 			indices = append(indices, index)
 		}
 	}
@@ -187,8 +156,9 @@ func (m *Model) selectedEventIndices(filter model.EventFilter) []int {
 
 func writeNewExport(destination string, render func(io.Writer) error) error {
 	// Exclusive creation refuses an existing destination on every filesystem,
-	// including those without hard links. The mode matches the CLI's -o reports.
-	export, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	// including those without hard links. Exports carry raw log content and
+	// resource addresses, so only the owner may read them.
+	export, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if os.IsExist(err) {
 			return fmt.Errorf("destination %s already exists", destination)

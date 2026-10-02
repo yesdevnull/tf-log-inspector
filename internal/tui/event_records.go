@@ -184,19 +184,18 @@ func filteredIncompleteRecords(l *model.Log, filter model.EventFilter) []quality
 	return append([]qualityRecord{heading}, records...)
 }
 
-func eventPanelEvidenceCounts(l *model.Log, mode string, filter model.EventFilter) (int, int) {
-	events := l.Events
+// eventPanelPopulation returns the evidence a panel draws from before its
+// query and facets apply, so counts and exports describe the same events.
+func eventPanelPopulation(l *model.Log, mode string) []model.ResourceEvent {
+	var events []model.ResourceEvent
 	switch mode {
 	case "p":
-		var outcomes []model.ResourceEvent
-		for _, event := range events {
+		for _, event := range l.Events {
 			if event.Kind == model.EventPlannedChange || event.Kind == model.EventDrift || event.Kind == model.EventDiagnostic || event.Kind == model.EventChangeSummary {
-				outcomes = append(outcomes, event)
+				events = append(events, event)
 			}
 		}
-		events = outcomes
 	case "u":
-		events = nil
 		for _, operation := range l.Incomplete {
 			events = append(events, operation.Start)
 			if operation.LastProgress != nil {
@@ -204,19 +203,23 @@ func eventPanelEvidenceCounts(l *model.Log, mode string, filter model.EventFilte
 			}
 		}
 	case "d":
-		var diagnostics []model.ResourceEvent
-		for _, event := range events {
+		for _, event := range l.Events {
 			if event.Kind == model.EventDiagnostic {
-				diagnostics = append(diagnostics, event)
+				events = append(events, event)
 			}
 		}
-		events = diagnostics
 	case "M":
-		events = nil
 		for _, milestone := range model.InvestigationMilestones(l.Events) {
 			events = append(events, milestone.Event)
 		}
+	default:
+		events = l.Events
 	}
+	return events
+}
+
+func eventPanelEvidenceCounts(l *model.Log, mode string, filter model.EventFilter) (int, int) {
+	events := eventPanelPopulation(l, mode)
 	base := model.EventFilter{Address: filter.Address}
 	return len(model.FilterEvents(events, filter)), len(model.FilterEvents(events, base))
 }
