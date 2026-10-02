@@ -129,11 +129,16 @@ func (l *Log) indexEvents() {
 func (l *Log) cliDiagnosticAt(starts []uint64, index int) (ResourceEvent, int, bool) {
 	line := l.cleanSourceLine(starts, index)
 	start := index
+	boxed := cliDiagnosticOpeningRule(line)
+	// Almost no line opens a diagnostic, so rule that out on the text before
+	// paying for the line's source position.
+	if !boxed && !strings.HasPrefix(line, "Warning: ") && !strings.HasPrefix(line, "Error: ") {
+		return ResourceEvent{}, index, false
+	}
 	startPosition, ok := l.SourcePosition(uint64(start + 1))
 	if !ok || l.providerOwnsCLI(startPosition.Entry) {
 		return ResourceEvent{}, index, false
 	}
-	boxed := cliDiagnosticOpeningRule(line)
 	if boxed {
 		if index+1 >= len(starts) {
 			return ResourceEvent{}, index, false
