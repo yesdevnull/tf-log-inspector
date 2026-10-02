@@ -186,24 +186,23 @@ func (m *Model) selectedEventIndices(filter model.EventFilter) []int {
 }
 
 func writeNewExport(destination string, render func(io.Writer) error) error {
-	temporary, err := os.CreateTemp(filepath.Dir(destination), ".tfli-export-*")
+	// Exclusive creation refuses an existing destination on every filesystem,
+	// including those without hard links. The mode matches the CLI's -o reports.
+	export, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
-		return fmt.Errorf("creating export: %w", err)
-	}
-	temporaryName := temporary.Name()
-	defer func() { _ = os.Remove(temporaryName) }()
-	if err := render(temporary); err != nil {
-		_ = temporary.Close()
-		return fmt.Errorf("writing export: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("closing export: %w", err)
-	}
-	if err := os.Link(temporaryName, destination); err != nil {
 		if os.IsExist(err) {
 			return fmt.Errorf("destination %s already exists", destination)
 		}
-		return fmt.Errorf("publishing export: %w", err)
+		return fmt.Errorf("creating export: %w", err)
+	}
+	if err := render(export); err != nil {
+		_ = export.Close()
+		_ = os.Remove(destination) // A partial report must not pass for a complete one.
+		return fmt.Errorf("writing export: %w", err)
+	}
+	if err := export.Close(); err != nil {
+		_ = os.Remove(destination) // The report may be truncated.
+		return fmt.Errorf("closing export: %w", err)
 	}
 	return nil
 }

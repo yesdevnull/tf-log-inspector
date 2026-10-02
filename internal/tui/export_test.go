@@ -2,7 +2,9 @@ package tui
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,6 +122,61 @@ func TestEventPanelExportCancelsAndRefusesExistingDestination(t *testing.T) {
 	}
 	if !strings.Contains(unstyled(m.View()), "already exists") {
 		t.Fatalf("error feedback not visible:\n%s", unstyled(m.View()))
+	}
+}
+
+func TestExportUsesReportFileModeAndLeavesNothingAfterFailure(t *testing.T) {
+	dir := t.TempDir()
+	reference := filepath.Join(dir, "reference")
+	// The CLI's -o path creates reports with this mode; the process umask
+	// applies to both files alike.
+	file, err := os.OpenFile(reference, os.O_WRONLY|os.O_CREATE, 0o666)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(dir, "report.md")
+	if err := writeNewExport(destination, func(w io.Writer) error {
+		_, err := io.WriteString(w, "report")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode() != want.Mode() {
+		t.Errorf("export mode = %v, want the CLI report mode %v", got.Mode(), want.Mode())
+	}
+	if data, err := os.ReadFile(destination); err != nil || string(data) != "report" {
+		t.Errorf("export content = %q, %v", data, err)
+	}
+
+	failed := filepath.Join(dir, "failed.md")
+	err = writeNewExport(failed, func(w io.Writer) error {
+		_, _ = io.WriteString(w, "partial")
+		return errors.New("render failed")
+	})
+	if err == nil || err.Error() != "writing export: render failed" {
+		t.Fatalf("render failure = %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if strings.Join(names, ",") != "reference,report.md" {
+		t.Errorf("failed export left files behind: %v", names)
 	}
 }
 
