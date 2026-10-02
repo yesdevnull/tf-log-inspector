@@ -111,7 +111,11 @@ func milestoneRecords(events []model.ResourceEvent, filter model.EventFilter) []
 	return records
 }
 
+// filteredOutcomeRecords lists outcome evidence by section. An unfiltered
+// panel names every section so missing evidence is stated rather than
+// implied; a query or facet hides the sections it leaves without a match.
 func filteredOutcomeRecords(l *model.Log, filter model.EventFilter) []qualityRecord {
+	narrowed := filter.Query != "" || filter.Kind != "" || filter.Severity != ""
 	var records []qualityRecord
 	for _, section := range []struct {
 		title string
@@ -126,10 +130,13 @@ func filteredOutcomeRecords(l *model.Log, filter model.EventFilter) []qualityRec
 		}
 		sectionFilter.Kind = section.kind
 		events := model.FilterEvents(l.Events, sectionFilter)
-		if len(events) == 0 {
+		if len(events) == 0 && narrowed {
 			continue
 		}
 		records = append(records, qualityRecord{text: section.title})
+		if len(events) == 0 {
+			records = append(records, qualityRecord{text: "unavailable: no evidence observed"})
+		}
 		for _, event := range events {
 			record := eventRecord(event, len(records))
 			if event.Summary != nil {
@@ -141,23 +148,40 @@ func filteredOutcomeRecords(l *model.Log, filter model.EventFilter) []qualityRec
 	return records
 }
 
+// filteredIncompleteRecords lists the starts and last progress that match
+// filter. A capture with no incomplete operations says so whatever the
+// filter; a filter that excludes every operation yields no records, leaving
+// the panel to report that nothing matched.
 func filteredIncompleteRecords(l *model.Log, filter model.EventFilter) []qualityRecord {
-	records := []qualityRecord{{text: "Starts with no unambiguous ending observed in this capture."}}
+	heading := qualityRecord{text: "Starts with no unambiguous ending observed in this capture."}
+	if len(l.Incomplete) == 0 {
+		return []qualityRecord{heading, {text: "No incomplete operations observed; capture completeness is unknown."}}
+	}
+	matches := func(event model.ResourceEvent) bool {
+		return len(model.FilterEvents([]model.ResourceEvent{event}, filter)) != 0
+	}
+	var records []qualityRecord
 	for _, operation := range l.Incomplete {
-		for _, event := range []model.ResourceEvent{operation.Start} {
-			if len(model.FilterEvents([]model.ResourceEvent{event}, filter)) != 0 {
-				record := eventRecord(event, len(records))
-				if operation.Ambiguous {
-					record.text += "\nambiguous: repeated starts; later events cannot be assigned safely"
-				}
-				records = append(records, record)
+		if matches(operation.Start) {
+			record := eventRecord(operation.Start, len(records))
+			if operation.Ambiguous {
+				record.text += "\nambiguous: repeated starts; later events cannot be assigned safely"
+			}
+			records = append(records, record)
+			if operation.LastProgress == nil {
+				records = append(records, qualityRecord{text: "last progress: unavailable"})
 			}
 		}
-		if operation.LastProgress != nil && len(model.FilterEvents([]model.ResourceEvent{*operation.LastProgress}, filter)) != 0 {
-			records = append(records, eventRecord(*operation.LastProgress, len(records)))
+		if operation.LastProgress != nil && matches(*operation.LastProgress) {
+			record := eventRecord(*operation.LastProgress, len(records))
+			record.text = "last progress: " + record.text
+			records = append(records, record)
 		}
 	}
-	return records
+	if len(records) == 0 {
+		return nil
+	}
+	return append([]qualityRecord{heading}, records...)
 }
 
 func eventPanelEvidenceCounts(l *model.Log, mode string, filter model.EventFilter) (int, int) {
