@@ -53,10 +53,6 @@ func TestProgressGroupsDoNotCrossOperationBoundaries(t *testing.T) {
 	if got[2].First.Location.StartLine != 7 || got[2].Last.Location.StartLine != 7 || got[2].LastElapsed != "30s elapsed" {
 		t.Fatalf("second operation group = %#v", got[2])
 	}
-	filtered := FilterProgressGroups(got, EventFilter{Query: "10s elapsed", Address: "aws_instance.a"})
-	if len(filtered) != 1 || !reflect.DeepEqual(filtered[0].Members, []ResourceEvent{events[1], events[3]}) {
-		t.Fatalf("hidden-member filter = %#v", filtered)
-	}
 }
 
 func TestProgressGroupsLeaveAmbiguousOperationsUngrouped(t *testing.T) {

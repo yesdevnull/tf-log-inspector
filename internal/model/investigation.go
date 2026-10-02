@@ -115,20 +115,6 @@ func reportedElapsed(message string) string {
 	return match[1]
 }
 
-// FilterProgressGroups returns whole groups when any member matches.
-func FilterProgressGroups(groups []ProgressGroup, filter EventFilter) []ProgressGroup {
-	var result []ProgressGroup
-	for _, group := range groups {
-		for _, member := range group.Members {
-			if eventMatches(member, filter) {
-				result = append(result, group)
-				break
-			}
-		}
-	}
-	return result
-}
-
 // GroupDiagnostics combines exact diagnostic repeats in first-observed order.
 func GroupDiagnostics(events []ResourceEvent) []DiagnosticGroup {
 	var groups []DiagnosticGroup
