@@ -2,6 +2,8 @@ module github.com/yesdevnull/tf-log-inspector
 
 go 1.25
 
+toolchain go1.27.5
+
 require (
 	github.com/charmbracelet/bubbles v0.21.0
 	github.com/charmbracelet/bubbletea v1.3.10
